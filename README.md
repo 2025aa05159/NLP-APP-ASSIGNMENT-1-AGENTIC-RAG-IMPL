@@ -110,3 +110,17 @@ Once the UI opens at `http://localhost:8501`, try these 5 queries to see all 4 f
 * **Safe Math Evaluation:** Uses Python's `ast` parser with a strict math-only allowlist (no unsafe `eval()`).
 * **Reliable Biomedical Web Fallback:** Automatically falls back to the open **Europe PMC API** if DuckDuckGo is rate-limited on shared university networks.
 * **Corpus-Agnostic Uploads:** Teammates can upload any new PDF, TXT, PNG, or JPG file in the sidebar without changing a single line of code.
+
+Working Screen shots :
+<img width="959" height="505" alt="image" src="https://github.com/user-attachments/assets/e81608a2-60ba-4317-9d06-cf3ad43adf25" />
+<img width="959" height="499" alt="image" src="https://github.com/user-attachments/assets/f6ea7496-2e72-4cb4-b728-1c6d23dc03c5" />
+<img width="959" height="493" alt="image" src="https://github.com/user-attachments/assets/4993ea0c-fb10-435f-a1de-020cb9e36700" />
+<img width="959" height="506" alt="image" src="https://github.com/user-attachments/assets/fe9da538-6135-4ba3-b116-23fbb64822fa" />
+<img width="959" height="507" alt="image" src="https://github.com/user-attachments/assets/33c8e80e-6807-4ffb-bbce-3407c46f4253" />
+<img width="959" height="498" alt="image" src="https://github.com/user-attachments/assets/9ca709aa-066b-48e6-a54b-31882fc005c7" />
+
+
+
+
+
+
