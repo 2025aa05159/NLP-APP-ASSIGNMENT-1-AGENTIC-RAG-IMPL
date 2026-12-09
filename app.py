@@ -1,0 +1,112 @@
+from pathlib import Path
+import tempfile
+import streamlit as st
+
+from ingestion import index_documents_into_chroma, reset_wellness_vectorstore
+from wellness_agent import (
+    WellnessAgentRunner,
+    export_trace_as_json,
+    export_trace_as_csv,
+)
+
+st.set_page_config(
+    page_title="nlp_app_wellness_rag — Healthcare & Wellness Agentic RAG",
+    layout="wide",
+)
+st.title("nlp_app_wellness_rag — Healthcare & Wellness Agentic RAG (Group 117)")
+
+if "last_report" not in st.session_state:
+    st.session_state.last_report = None
+
+with st.sidebar:
+    st.header("Knowledge Base Controls")
+    uploaded_files = st.file_uploader(
+        "Upload mixed wellness docs (PDF, TXT, PNG, JPG)",
+        type=["pdf", "txt", "png", "jpg", "jpeg"],
+        accept_multiple_files=True,
+    )
+
+    if st.button("Ingest Uploaded Files", use_container_width=True) and uploaded_files:
+        saved_paths = []
+        with tempfile.TemporaryDirectory() as staging_dir:
+            for uf in uploaded_files:
+                dest = Path(staging_dir) / uf.name
+                dest.write_bytes(uf.getvalue())
+                saved_paths.append(dest)
+            with st.spinner("Parsing, running OCR (if image), deduplicating, and indexing..."):
+                stats = index_documents_into_chroma(saved_paths)
+
+        st.success(f"Indexed {stats['files_processed']} files ({stats['chunks_added']} chunks).")
+        st.json(stats["by_type"])
+        if stats["skipped"]:
+            st.warning(f"Skipped files: {stats['skipped']}")
+
+    if st.button("Reset Knowledge Base", use_container_width=True):
+        reset_wellness_vectorstore()
+        st.info("ChromaDB index cleared. Upload files to rebuild.")
+
+    st.divider()
+    show_agent_trace = st.toggle("Show Agent Execution Trace", value=True)
+
+user_question = st.text_input(
+    "Ask a nutrition, dietary guideline, or symptom question:",
+    placeholder="e.g., Calculate BMI for 78 kg, 1.74 m and check daily sodium limits for adults.",
+)
+
+if st.button("Run Agent", type="primary") and user_question.strip():
+    runner = WellnessAgentRunner()
+    with st.status("Running Healthcare Agent...", expanded=True) as status_box:
+        report = runner.run_query(
+            user_question.strip(),
+            on_step_callback=lambda update_msg: status_box.write(update_msg),
+        )
+        status_box.update(
+            label=f"Completed in {report['total_latency_ms']} ms",
+            state="complete",
+        )
+    st.session_state.last_report = report
+
+if st.session_state.last_report:
+    report = st.session_state.last_report
+    col_answer, col_trace = st.columns([1.2, 1.0], gap="large")
+
+    with col_answer:
+        st.subheader("Final Agent Response")
+        st.markdown(report["final_response"])
+        if report["citations"]:
+            st.caption("Detected Citations: " + " | ".join(report["citations"]))
+        st.caption(
+            f"Total latency: {report['total_latency_ms']} ms | "
+            f"Tools invoked: {report['tool_stats']}"
+        )
+
+    with col_trace:
+        st.subheader("Agent Execution Trace & Tools Invoked")
+        if show_agent_trace:
+            if not report["trace_events"]:
+                st.info("No external tools were invoked for this query.")
+            for ev in report["trace_events"]:
+                label = (
+                    f"Step {ev['step_index']} — {ev['event_type'].upper()} "
+                    f"({ev['tool_name']}) | {ev['latency_ms']} ms"
+                )
+                with st.expander(label, expanded=(ev["event_type"] == "action")):
+                    st.code(ev["payload_preview"], language="text")
+        else:
+            st.info("Enable 'Show Agent Execution Trace' in the sidebar to inspect tool activity.")
+
+        dl_col1, dl_col2 = st.columns(2)
+        dl_col1.download_button(
+            "Export Trace (.JSON)",
+            data=export_trace_as_json(report),
+            file_name="nlp_app_wellness_rag_trace.json",
+            mime="application/json",
+            use_container_width=True,
+        )
+        dl_col2.download_button(
+            "Export Trace (.CSV)",
+            data=export_trace_as_csv(report),
+            file_name="nlp_app_wellness_rag_trace.csv",
+            mime="text/csv",
+            use_container_width=True,
+        )

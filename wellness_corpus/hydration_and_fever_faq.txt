@@ -1,0 +1,10 @@
+Source: WHO Oral Rehydration & MedlinePlus Fever Care Public Guidelines (Accessed Dec 2026)
+
+Q: How should mild fever and dehydration be managed at home in adults?
+A: Rest, wear lightweight clothing, and drink plenty of fluids such as water, clear broths, or oral rehydration solution (ORS) to replace lost fluids and electrolytes. Avoid alcohol and excess caffeine, which worsen fluid loss.
+
+Q: What is the standard WHO Oral Rehydration Salts (ORS) osmolarity formulation?
+A: Standard reduced-osmolarity WHO ORS contains 75 mmol/L sodium, 75 mmol/L glucose, 20 mmol/L potassium, 65 mmol/L chloride, and 10 mmol/L citrate, with a total osmolarity of 245 mOsm/L.
+
+Q: When does an adult fever require urgent medical evaluation?
+A: Seek immediate medical care if body temperature exceeds 39.4 C (103 F), lasts more than 3 days, or is accompanied by severe headache, stiff neck, chest pain, shortness of breath, confusion, or persistent vomiting.
