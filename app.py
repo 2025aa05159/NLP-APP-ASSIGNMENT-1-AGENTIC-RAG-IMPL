@@ -4,6 +4,7 @@ import streamlit as st
 
 from ingestion import (
     SUPPORTED_TYPES,
+    get_wellness_vectorstore,
     index_documents_into_chroma,
     reset_wellness_vectorstore,
 )
@@ -14,17 +15,40 @@ from wellness_agent import (
 )
 
 st.set_page_config(
-    page_title="nlp_app_wellness_rag — Healthcare & Wellness Agentic RAG",
+    page_title="nlp_app_wellness_rag — Healthcare & Wellness Agentic RAG | Group 117",
+    page_icon="🩺",
     layout="wide",
+    initial_sidebar_state="expanded",
 )
-st.title("nlp_app_wellness_rag — Healthcare & Wellness Agentic RAG (Group 117)")
+
+# Auto-ingest committed wellness_corpus/ if ChromaDB is empty on a fresh VM
+if "auto_ingested" not in st.session_state:
+    store = get_wellness_vectorstore()
+    if store._collection.count() == 0:
+        corpus_dir = Path("wellness_corpus")
+        local_files = sorted(
+            p for p in corpus_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in SUPPORTED_TYPES
+        ) if corpus_dir.exists() else []
+        if local_files:
+            with st.spinner(f"Initializing knowledge base from {len(local_files)} committed corpus files..."):
+                index_documents_into_chroma(local_files)
+    st.session_state.auto_ingested = True
 
 if "last_report" not in st.session_state:
     st.session_state.last_report = None
 
+# --- SIDEBAR WITH BITS PILANI LOGO & KB CONTROLS ---
 with st.sidebar:
-    st.header("Knowledge Base Controls")
+    st.image(
+        "https://upload.wikimedia.org/wikipedia/en/thumb/d/d3/BITS_Pilani-Logo.svg/330px-BITS_Pilani-Logo.svg.png",
+        use_container_width=True,
+    )
+    st.markdown("**BITS Pilani — WILP**")
+    st.caption("NLP Applications | Assignment 1 — Group 117")
+    st.divider()
 
+    st.header("Knowledge Base Controls")
     if st.button("Ingest Local wellness_corpus/ Folder", type="primary", use_container_width=True):
         corpus_dir = Path("wellness_corpus")
         local_files = sorted(
@@ -71,6 +95,11 @@ with st.sidebar:
     st.divider()
     show_agent_trace = st.toggle("Show Agent Execution Trace", value=True)
 
+# --- MAIN APPLICATION HEADER & QUERY INTERFACE ---
+st.title("🩺 nlp_app_wellness_rag — Healthcare & Wellness Agentic RAG")
+st.caption("BITS Pilani WILP | NLP Applications Assignment 1 (Group 117) — Multi-Format Ingestion, Tool-Based Reasoning & Grounded Retrieval")
+st.markdown("---")
+
 user_question = st.text_input(
     "Ask a nutrition, dietary guideline, or symptom question:",
     placeholder="e.g., Calculate BMI for 78 kg, 1.74 m and check daily sodium limits for adults.",
@@ -99,6 +128,7 @@ if st.session_state.last_report:
         if report["citations"]:
             st.caption("Detected Citations: " + " | ".join(report["citations"]))
         st.caption(
+            f"Model: {report.get('model', 'Groq')} | "
             f"Total latency: {report['total_latency_ms']} ms | "
             f"Tools invoked: {report['tool_stats']}"
         )
