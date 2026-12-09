@@ -1,0 +1,8 @@
+step_index,event_type,tool_name,result_count,latency_ms,payload_preview
+1,action,search_wellness_kb,0,653.0,"{""file_type_filter"": ""image_ocr"", ""search_query"": ""blood pressure categories chart""}"
+2,observation,search_wellness_kb,4,672.8,"[1] (Dietary_Guidelines_for_Americans-2020-2025-compressed.pdf | long_pdf | p.18 | score=0.61): bone mass and muscle strength.
+a For adults, hypertension is defined as systolic blood pressure (SBP) >130 mm Hg and/or a diastolic blood pressure (DBP) >90 mm Hg. 
+b For children, hypertension was defined using the 2017 American Academy of Pediatrics (AAP) Clinical Practice Guideline. 
+c The types of cancer included here are not a complete list of all diet- and physical activity-related cancers.
+
+[2]"

@@ -1,0 +1,8 @@
+step_index,event_type,tool_name,result_count,latency_ms,payload_preview
+1,action,search_wellness_kb,0,14475.8,"{""file_type_filter"": ""text_faq"", ""search_query"": ""hydration and fever FAQ""}"
+2,observation,search_wellness_kb,2,14489.1,"[1] (hydration_and_fever_faq.txt | text_faq | p.1 | score=0.71): Source: WHO Oral Rehydration & MedlinePlus Fever Care Public Guidelines (Accessed Dec 2026)
+
+Q: How should mild fever and dehydration be managed at home in adults?
+A: Rest, wear lightweight clothing, and drink plenty of fluids such as water, clear broths, or oral rehydration solution (ORS) to replace lost fluids and electrolytes. Avoid alcohol and excess caffeine, which worsen fluid loss.
+
+[2] (hydration_and_fever_faq.txt | text_fa"

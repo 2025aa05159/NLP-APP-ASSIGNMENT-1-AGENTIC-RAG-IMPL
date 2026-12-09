@@ -1,0 +1,31 @@
+{
+  "query": "Compare the blood pressure categories in our local chart with the latest global hypertension guidelines and summarize recent clinical blood pressure targets.",
+  "model": "openai/gpt-oss-120b",
+  "start_time": "2026-12-09T13:42:06.517677+00:00",
+  "total_latency_ms": 12746.6,
+  "tool_stats": {
+    "search_wellness_kb": 1
+  },
+  "citations": [
+    "https://console.groq.com/settings/billing',"
+  ],
+  "final_response": "Agent halted safely to prevent an error or infinite loop: Error code: 429 - {'error': {'message': 'Rate limit reached for model `openai/gpt-oss-120b` in organization `org_01m9aw76g7efy8ckrfx1y21108` service tier `on_demand` on tokens per minute (TPM): Limit 8000, Used 5641, Requested 2549. Please try again in 1.425s. Need more tokens? Upgrade to Dev Tier today at https://console.groq.com/settings/billing', 'type': 'tokens', 'code': 'rate_limit_exceeded'}}",
+  "trace_events": [
+    {
+      "step_index": 1,
+      "event_type": "action",
+      "tool_name": "search_wellness_kb",
+      "result_count": 0,
+      "latency_ms": 653.0,
+      "payload_preview": "{\"file_type_filter\": \"image_ocr\", \"search_query\": \"blood pressure categories chart\"}"
+    },
+    {
+      "step_index": 2,
+      "event_type": "observation",
+      "tool_name": "search_wellness_kb",
+      "result_count": 4,
+      "latency_ms": 672.8,
+      "payload_preview": "[1] (Dietary_Guidelines_for_Americans-2020-2025-compressed.pdf | long_pdf | p.18 | score=0.61): bone mass and muscle strength.\na For adults, hypertension is defined as systolic blood pressure (SBP) >130 mm Hg and/or a diastolic blood pressure (DBP) >90 mm Hg. \nb For children, hypertension was defined using the 2017 American Academy of Pediatrics (AAP) Clinical Practice Guideline. \nc The types of cancer included here are not a complete list of all diet- and physical activity-related cancers.\n\n[2]"
+    }
+  ]
+}

@@ -1,0 +1,24 @@
+step_index,event_type,tool_name,result_count,latency_ms,payload_preview
+1,action,search_wellness_kb,0,531.5,"{""file_type_filter"": ""short_pdf"", ""search_query"": ""NIH Vitamin D fact sheet primary physiological role recommended daily intake RDA age groups dietary sources deficiency risks""}"
+2,observation,search_wellness_kb,4,548.9,"[1] (NIH_VitaminD_FactSheet.pdf | short_pdf | p.1 | score=0.70): to fight off invading bacteria and viruses.
+How much vitamin D do I need?
+The amount of vitamin D you need each day depends on your age. Average  
+daily recommended amounts are listed below in micrograms (mcg) and  
+International Units (IU):
+Life Stage
+Recommended 
+Amount
+Birth to 12 months 10 mcg (400 IU)
+Children 1–13 years 15 mcg (600 IU)
+T eens 14–18 years 15 mcg (600 IU)
+Adults 19–70 years 15 mcg (600 IU)
+Adults 71 years and o"
+3,action,search_wellness_kb,0,7100.2,"{""file_type_filter"": ""short_pdf"", ""search_query"": ""primary physiological role vitamin D""}"
+4,observation,search_wellness_kb,4,7113.6,"[1] (NIH_VitaminD_FactSheet.pdf | short_pdf | p.1 | score=0.70): What is vitamin D and what does it do?
+Vitamin D is a nutrient you need for good health. It helps your body absorb calcium, 
+one of the main building blocks for strong bones. T ogether with calcium, vitamin D 
+helps protect you from developing osteoporosis, a disease that thins and weakens 
+the bones and makes them more likely to break. Your body needs vitamin D for  
+other functions too. Your muscles need it to move, and your nerv"
+5,action,search_wellness_kb,0,13973.6,"{""file_type_filter"": ""short_pdf"", ""search_query"": ""NIH Vitamin D Fact Sheet page 1""}"
+6,observation,search_wellness_kb,0,13975.2,STOP_TOOL_CALLS: Local KB search limit reached. Do not call search_wellness_kb again; write your final response now.
