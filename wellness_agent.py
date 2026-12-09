@@ -19,7 +19,7 @@ from ingestion import get_wellness_vectorstore
 
 load_dotenv()
 
-MIN_RELEVANCE_SCORE = 0.65
+MIN_RELEVANCE_SCORE = 0.45
 RETRIEVAL_TOP_K = 4
 
 SAFE_MATH_OPS = {
@@ -64,12 +64,12 @@ class WellnessAgentRunner:
             model=model_name,
             base_url="https://api.groq.com/openai/v1",
             temperature=0.1,
-            request_timeout=30,
+            timeout=30,
         )
         self.max_agent_turns = max_agent_turns
         self.tools = self._build_tool_suite()
 
-        system_guidance = (
+        self.system_guidance = (
             "You are the nlp_app_wellness_rag Healthcare & Wellness Agentic RAG assistant "
             "for Group 117. Inspect the user's question carefully and select the right tool(s):\n"
             "1. Use 'search_wellness_kb' for nutrition rules, dietary guidelines, symptom flyers, "
@@ -88,7 +88,6 @@ class WellnessAgentRunner:
         self.agent_graph = create_react_agent(
             model=self.llm_backbone,
             tools=self.tools,
-            prompt=system_guidance,
         )
 
     def _build_tool_suite(self):
@@ -206,7 +205,12 @@ class WellnessAgentRunner:
 
         try:
             stream_iter = self.agent_graph.stream(
-                {"messages": [("user", patient_query)]},
+                {
+                    "messages": [
+                        ("system", self.system_guidance),
+                        ("user", patient_query),
+                    ]
+                },
                 config={"recursion_limit": self.max_agent_turns * 2 + 1},
                 stream_mode="updates",
             )
