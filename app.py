@@ -21,7 +21,6 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
-# Auto-ingest committed wellness_corpus/ if ChromaDB is empty on a fresh VM
 if "auto_ingested" not in st.session_state:
     store = get_wellness_vectorstore()
     if store._collection.count() == 0:
@@ -38,12 +37,10 @@ if "auto_ingested" not in st.session_state:
 if "last_report" not in st.session_state:
     st.session_state.last_report = None
 
-# --- SIDEBAR WITH BITS PILANI LOGO & KB CONTROLS ---
 with st.sidebar:
-    st.image(
-        "https://upload.wikimedia.org/wikipedia/en/thumb/d/d3/BITS_Pilani-Logo.svg/330px-BITS_Pilani-Logo.svg.png",
-        use_container_width=True,
-    )
+    logo_file = Path("assets/bits_pilani_logo.png")
+    if logo_file.exists():
+        st.image(str(logo_file), use_container_width=True)
     st.markdown("**BITS Pilani — WILP**")
     st.caption("NLP Applications | Assignment 1 — Group 117")
     st.divider()
@@ -95,7 +92,6 @@ with st.sidebar:
     st.divider()
     show_agent_trace = st.toggle("Show Agent Execution Trace", value=True)
 
-# --- MAIN APPLICATION HEADER & QUERY INTERFACE ---
 st.title("🩺 nlp_app_wellness_rag — Healthcare & Wellness Agentic RAG")
 st.caption("BITS Pilani WILP | NLP Applications Assignment 1 (Group 117) — Multi-Format Ingestion, Tool-Based Reasoning & Grounded Retrieval")
 st.markdown("---")

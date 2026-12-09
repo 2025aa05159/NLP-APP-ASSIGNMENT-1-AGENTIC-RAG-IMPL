@@ -3,8 +3,10 @@ import csv
 import io
 import json
 import operator
+import os
 import re
 import time
+import urllib.request
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
 from typing import Callable, Dict, List, Optional
@@ -21,6 +23,46 @@ load_dotenv()
 
 MIN_RELEVANCE_SCORE = 0.45
 RETRIEVAL_TOP_K = 4
+
+PREFERRED_GROQ_MODELS = [
+    "meta-llama/llama-4-maverick-17b-128e-instruct",
+    "meta-llama/llama-4-scout-17b-16e-instruct",
+    "openai/gpt-oss-120b",
+    "qwen/qwen3-32b",
+    "llama-3.1-8b-instant",
+]
+
+
+def resolve_active_groq_model() -> str:
+    override = os.getenv("GROQ_MODEL", "").strip()
+    if override and override != "llama-3.3-70b-versatile":
+        return override
+
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
+    try:
+        req = urllib.request.Request(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": f"Bearer {api_key}", "User-Agent": "Mozilla/5.0"},
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            payload = json.loads(resp.read().decode())
+        available = [
+            m["id"]
+            for m in payload.get("data", [])
+            if not any(
+                bad in m["id"].lower()
+                for bad in ["whisper", "guard", "tts", "orpheus", "embed", "vision"]
+            )
+        ]
+        for candidate in PREFERRED_GROQ_MODELS:
+            if candidate in available:
+                return candidate
+        if available:
+            return available[0]
+    except Exception:
+        pass
+    return "llama-3.1-8b-instant"
+
 
 SAFE_MATH_OPS = {
     ast.Add: operator.add,
@@ -58,10 +100,11 @@ class TraceEvent:
 class WellnessAgentRunner:
     """Orchestrates dynamic tool routing with live streaming callbacks and loop guards."""
 
-    def __init__(self, model_name: str = "llama-3.3-70b-versatile", max_agent_turns: int = 6):
+    def __init__(self, model_name: Optional[str] = None, max_agent_turns: int = 6):
+        self.active_model = model_name or resolve_active_groq_model()
         self.wellness_store = get_wellness_vectorstore()
         self.llm_backbone = ChatOpenAI(
-            model=model_name,
+            model=self.active_model,
             base_url="https://api.groq.com/openai/v1",
             temperature=0.1,
             timeout=30,
@@ -195,7 +238,6 @@ class WellnessAgentRunner:
         patient_query: str,
         on_step_callback: Optional[Callable[[str], None]] = None,
     ) -> Dict:
-        """Executes the agent with recursion caps and streams live updates to the UI."""
         trace_log: List[TraceEvent] = []
         tool_usage_counts: Dict[str, int] = {}
         start_iso = datetime.now(timezone.utc).isoformat()
@@ -270,6 +312,7 @@ class WellnessAgentRunner:
         total_latency_ms = round((time.perf_counter() - run_start) * 1000, 1)
         return {
             "query": patient_query,
+            "model": self.active_model,
             "start_time": start_iso,
             "total_latency_ms": total_latency_ms,
             "tool_stats": tool_usage_counts,
