@@ -6,6 +6,7 @@ import operator
 import os
 import re
 import time
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, asdict
 from datetime import datetime, timezone
@@ -23,7 +24,9 @@ load_dotenv()
 
 MIN_RELEVANCE_SCORE = 0.15
 RETRIEVAL_TOP_K = 4
-MAX_KB_SEARCHES_PER_QUERY = 3
+MAX_KB_SEARCHES_PER_QUERY = 2
+MAX_WEB_SEARCHES_PER_QUERY = 2
+MAX_DECOMPOSE_PER_QUERY = 1
 
 PREFERRED_GROQ_MODELS = [
     "meta-llama/llama-4-maverick-17b-128e-instruct",
@@ -101,7 +104,7 @@ class TraceEvent:
 class WellnessAgentRunner:
     """Orchestrates dynamic tool routing with live streaming callbacks and loop guards."""
 
-    def __init__(self, model_name: Optional[str] = None, max_agent_turns: int = 8):
+    def __init__(self, model_name: Optional[str] = None, max_agent_turns: int = 10):
         self.active_model = model_name or resolve_active_groq_model()
         self.wellness_store = get_wellness_vectorstore()
         self.llm_backbone = ChatOpenAI(
@@ -112,22 +115,22 @@ class WellnessAgentRunner:
         )
         self.max_agent_turns = max_agent_turns
         self._kb_call_counter = 0
+        self._web_call_counter = 0
+        self._decompose_call_counter = 0
         self.tools = self._build_tool_suite()
 
         self.system_guidance = (
             "You are the nlp_app_wellness_rag Healthcare & Wellness Agentic RAG assistant "
-            "for Group 117. Inspect the user's question carefully and select the right tool(s):\n"
-            "1. Use 'search_wellness_kb' for nutrition rules, dietary guidelines, symptom flyers, "
-            "FAQs, or chart/table lookups. Optional file_type_filter: 'long_pdf', 'short_pdf', "
-            "'text_faq', or 'image_ocr'. Never call 'search_wellness_kb' more than 2 times per query.\n"
-            "2. Use 'decompose_complex_query' first when a question compares multiple conditions "
-            "or combines two distinct health topics.\n"
+            "for Group 117. Select the appropriate tool(s) concisely:\n"
+            "1. Use 'search_wellness_kb' for nutrition rules, dietary guidelines, fact sheets, "
+            "FAQs, or OCR chart lookups. Optional file_type_filter: 'long_pdf', 'short_pdf', "
+            "'text_faq', or 'image_ocr'. Call 'search_wellness_kb' at most 2 times per query.\n"
+            "2. Use 'decompose_complex_query' at most once when comparing two distinct sources.\n"
             "3. Use 'calculate_health_metric' for BMI, calorie, protein, or sodium arithmetic.\n"
-            "4. If 'search_wellness_kb' returns NO_LOCAL_MATCHES_FOUND, do NOT retry local search; "
-            "immediately call 'web_search_fallback' once and then synthesize your final answer.\n"
+            "4. Use 'web_search_fallback' at most once if local documents lack external/2026 guidelines.\n"
+            "5. If any tool returns STOP_TOOL_CALLS, immediately write your final answer without calling more tools.\n"
             "Always ground factual statements with explicit citations in the format "
-            "'Source: <source_file> (Page <page_number>)' or the web URL if fallback was used. "
-            "Never fabricate medical citations."
+            "'Source: <source_file> (Page <page_number>)' or the web URL if fallback was used."
         )
 
         self.agent_graph = create_react_agent(
@@ -149,8 +152,8 @@ class WellnessAgentRunner:
             runner_ref._kb_call_counter += 1
             if runner_ref._kb_call_counter > MAX_KB_SEARCHES_PER_QUERY:
                 return (
-                    "SEARCH_LIMIT_REACHED: Do not call search_wellness_kb again. "
-                    "Use web_search_fallback or synthesize your final response now."
+                    "STOP_TOOL_CALLS: Local KB search limit reached. "
+                    "Do not call search_wellness_kb again; write your final response now."
                 )
 
             valid_types = {"long_pdf", "short_pdf", "text_faq", "image_ocr"}
@@ -162,7 +165,6 @@ class WellnessAgentRunner:
                     k=RETRIEVAL_TOP_K,
                     filter=chroma_filter,
                 )
-                # Fall back to unfiltered search across all formats if filtered search misses
                 if chroma_filter is not None and (
                     not scored_hits or max(s for _, s in scored_hits) < MIN_RELEVANCE_SCORE
                 ):
@@ -174,13 +176,13 @@ class WellnessAgentRunner:
                 return f"Vector DB retrieval error: {db_err}"
 
             if not scored_hits:
-                return "NO_LOCAL_MATCHES_FOUND (knowledge base is empty). Call web_search_fallback."
+                return "NO_LOCAL_MATCHES_FOUND. Call web_search_fallback once or answer from available context."
 
             top_score = max(score for _, score in scored_hits)
             if top_score < MIN_RELEVANCE_SCORE:
                 return (
                     f"NO_LOCAL_MATCHES_FOUND (top score {top_score:.2f} < {MIN_RELEVANCE_SCORE}). "
-                    "Do not retry search_wellness_kb; call web_search_fallback instead."
+                    "Call web_search_fallback once or synthesize your final answer."
                 )
 
             formatted_hits = []
@@ -196,6 +198,9 @@ class WellnessAgentRunner:
         @tool
         def decompose_complex_query(original_question: str) -> str:
             """Splits a compound healthcare or nutrition question into 2-3 focused sub-questions."""
+            runner_ref._decompose_call_counter += 1
+            if runner_ref._decompose_call_counter > MAX_DECOMPOSE_PER_QUERY:
+                return "STOP_TOOL_CALLS: Query already decomposed. Proceed to retrieval or final synthesis."
             prompt = (
                 "Split the following healthcare/wellness question into 2 to 3 concise, independent "
                 "search sub-questions (one per line, no numbering):\n"
@@ -217,10 +222,16 @@ class WellnessAgentRunner:
         @tool
         def web_search_fallback(query_text: str) -> str:
             """Runs live web/biomedical literature search when local documents lack the answer."""
+            runner_ref._web_call_counter += 1
+            if runner_ref._web_call_counter > MAX_WEB_SEARCHES_PER_QUERY:
+                return (
+                    "STOP_TOOL_CALLS: Web search limit reached. "
+                    "Do not call any more tools; synthesize your final response now."
+                )
+
             snippets = []
-            # 1. Try DuckDuckGo first
             try:
-                with DDGS() as ddg_client:
+                with DDGS(timeout=5) as ddg_client:
                     for hit in ddg_client.text(query_text, max_results=3):
                         snippets.append(
                             f"- {hit.get('title')}: {hit.get('body')} ({hit.get('href')})"
@@ -228,10 +239,8 @@ class WellnessAgentRunner:
             except Exception:
                 pass
 
-            # 2. Fallback to Europe PMC biomedical API (reliable on university NAT networks)
             if not snippets:
                 try:
-                    import urllib.parse
                     encoded = urllib.parse.quote(query_text)
                     epmc_url = (
                         f"https://www.ebi.ac.uk/europepmc/webservices/rest/search"
@@ -262,8 +271,9 @@ class WellnessAgentRunner:
     def _count_results(tool_name: str, content: str) -> int:
         if (
             "NO_LOCAL_MATCHES_FOUND" in content
-            or "SEARCH_LIMIT_REACHED" in content
+            or "STOP_TOOL_CALLS" in content
             or content.startswith("Calculation error")
+            or content.startswith("Web search unavailable")
         ):
             return 0
         if tool_name == "search_wellness_kb":
@@ -284,6 +294,8 @@ class WellnessAgentRunner:
         on_step_callback: Optional[Callable[[str], None]] = None,
     ) -> Dict:
         self._kb_call_counter = 0
+        self._web_call_counter = 0
+        self._decompose_call_counter = 0
         trace_log: List[TraceEvent] = []
         tool_usage_counts: Dict[str, int] = {}
         start_iso = datetime.now(timezone.utc).isoformat()
