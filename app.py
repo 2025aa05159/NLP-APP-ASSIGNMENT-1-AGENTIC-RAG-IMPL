@@ -2,7 +2,11 @@ from pathlib import Path
 import tempfile
 import streamlit as st
 
-from ingestion import index_documents_into_chroma, reset_wellness_vectorstore
+from ingestion import (
+    SUPPORTED_TYPES,
+    index_documents_into_chroma,
+    reset_wellness_vectorstore,
+)
 from wellness_agent import (
     WellnessAgentRunner,
     export_trace_as_json,
@@ -20,8 +24,27 @@ if "last_report" not in st.session_state:
 
 with st.sidebar:
     st.header("Knowledge Base Controls")
+
+    if st.button("Ingest Local wellness_corpus/ Folder", type="primary", use_container_width=True):
+        corpus_dir = Path("wellness_corpus")
+        local_files = sorted(
+            p for p in corpus_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in SUPPORTED_TYPES
+        ) if corpus_dir.exists() else []
+
+        if not local_files:
+            st.warning("No supported files found in wellness_corpus/.")
+        else:
+            with st.spinner(f"Indexing {len(local_files)} files from wellness_corpus/..."):
+                stats = index_documents_into_chroma(local_files)
+            st.success(f"Indexed {stats['files_processed']} files ({stats['chunks_added']} chunks).")
+            st.json(stats["by_type"])
+            if stats["skipped"]:
+                st.warning(f"Skipped files: {stats['skipped']}")
+
+    st.divider()
     uploaded_files = st.file_uploader(
-        "Upload mixed wellness docs (PDF, TXT, PNG, JPG)",
+        "Or upload additional docs (PDF, TXT, PNG, JPG)",
         type=["pdf", "txt", "png", "jpg", "jpeg"],
         accept_multiple_files=True,
     )
@@ -43,7 +66,7 @@ with st.sidebar:
 
     if st.button("Reset Knowledge Base", use_container_width=True):
         reset_wellness_vectorstore()
-        st.info("ChromaDB index cleared. Upload files to rebuild.")
+        st.info("ChromaDB index cleared. Click ingest to rebuild.")
 
     st.divider()
     show_agent_trace = st.toggle("Show Agent Execution Trace", value=True)
