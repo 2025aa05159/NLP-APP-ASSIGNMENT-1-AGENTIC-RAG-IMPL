@@ -21,8 +21,9 @@ from ingestion import get_wellness_vectorstore
 
 load_dotenv()
 
-MIN_RELEVANCE_SCORE = 0.45
+MIN_RELEVANCE_SCORE = 0.15
 RETRIEVAL_TOP_K = 4
+MAX_KB_SEARCHES_PER_QUERY = 3
 
 PREFERRED_GROQ_MODELS = [
     "meta-llama/llama-4-maverick-17b-128e-instruct",
@@ -100,7 +101,7 @@ class TraceEvent:
 class WellnessAgentRunner:
     """Orchestrates dynamic tool routing with live streaming callbacks and loop guards."""
 
-    def __init__(self, model_name: Optional[str] = None, max_agent_turns: int = 6):
+    def __init__(self, model_name: Optional[str] = None, max_agent_turns: int = 8):
         self.active_model = model_name or resolve_active_groq_model()
         self.wellness_store = get_wellness_vectorstore()
         self.llm_backbone = ChatOpenAI(
@@ -110,19 +111,20 @@ class WellnessAgentRunner:
             timeout=30,
         )
         self.max_agent_turns = max_agent_turns
+        self._kb_call_counter = 0
         self.tools = self._build_tool_suite()
 
         self.system_guidance = (
             "You are the nlp_app_wellness_rag Healthcare & Wellness Agentic RAG assistant "
             "for Group 117. Inspect the user's question carefully and select the right tool(s):\n"
             "1. Use 'search_wellness_kb' for nutrition rules, dietary guidelines, symptom flyers, "
-            "FAQs, or chart/table lookups. Pass file_type_filter ('long_pdf', 'short_pdf', "
-            "'text_faq', or 'image_ocr') when the query targets a specific source type.\n"
+            "FAQs, or chart/table lookups. Optional file_type_filter: 'long_pdf', 'short_pdf', "
+            "'text_faq', or 'image_ocr'. Never call 'search_wellness_kb' more than 2 times per query.\n"
             "2. Use 'decompose_complex_query' first when a question compares multiple conditions "
             "or combines two distinct health topics.\n"
             "3. Use 'calculate_health_metric' for BMI, calorie, protein, or sodium arithmetic.\n"
-            "4. Only call 'web_search_fallback' if 'search_wellness_kb' returns "
-            "NO_LOCAL_MATCHES_FOUND.\n"
+            "4. If 'search_wellness_kb' returns NO_LOCAL_MATCHES_FOUND, do NOT retry local search; "
+            "immediately call 'web_search_fallback' once and then synthesize your final answer.\n"
             "Always ground factual statements with explicit citations in the format "
             "'Source: <source_file> (Page <page_number>)' or the web URL if fallback was used. "
             "Never fabricate medical citations."
@@ -136,6 +138,7 @@ class WellnessAgentRunner:
     def _build_tool_suite(self):
         store_ref = self.wellness_store
         llm_ref = self.llm_backbone
+        runner_ref = self
 
         @tool
         def search_wellness_kb(search_query: str, file_type_filter: Optional[str] = None) -> str:
@@ -143,6 +146,13 @@ class WellnessAgentRunner:
             Searches the local Healthcare & Wellness ChromaDB vector store.
             Optional file_type_filter: 'long_pdf', 'short_pdf', 'text_faq', or 'image_ocr'.
             """
+            runner_ref._kb_call_counter += 1
+            if runner_ref._kb_call_counter > MAX_KB_SEARCHES_PER_QUERY:
+                return (
+                    "SEARCH_LIMIT_REACHED: Do not call search_wellness_kb again. "
+                    "Use web_search_fallback or synthesize your final response now."
+                )
+
             valid_types = {"long_pdf", "short_pdf", "text_faq", "image_ocr"}
             chroma_filter = {"file_type": file_type_filter} if file_type_filter in valid_types else None
 
@@ -152,17 +162,25 @@ class WellnessAgentRunner:
                     k=RETRIEVAL_TOP_K,
                     filter=chroma_filter,
                 )
+                # Fall back to unfiltered search across all formats if filtered search misses
+                if chroma_filter is not None and (
+                    not scored_hits or max(s for _, s in scored_hits) < MIN_RELEVANCE_SCORE
+                ):
+                    scored_hits = store_ref.similarity_search_with_relevance_scores(
+                        search_query,
+                        k=RETRIEVAL_TOP_K,
+                    )
             except Exception as db_err:
                 return f"Vector DB retrieval error: {db_err}"
 
             if not scored_hits:
-                return "NO_LOCAL_MATCHES_FOUND"
+                return "NO_LOCAL_MATCHES_FOUND (knowledge base is empty). Call web_search_fallback."
 
             top_score = max(score for _, score in scored_hits)
             if top_score < MIN_RELEVANCE_SCORE:
                 return (
-                    f"NO_LOCAL_MATCHES_FOUND "
-                    f"(top relevance score {top_score:.2f} < {MIN_RELEVANCE_SCORE})"
+                    f"NO_LOCAL_MATCHES_FOUND (top score {top_score:.2f} < {MIN_RELEVANCE_SCORE}). "
+                    "Do not retry search_wellness_kb; call web_search_fallback instead."
                 )
 
             formatted_hits = []
@@ -219,7 +237,11 @@ class WellnessAgentRunner:
 
     @staticmethod
     def _count_results(tool_name: str, content: str) -> int:
-        if "NO_LOCAL_MATCHES_FOUND" in content or content.startswith("Calculation error"):
+        if (
+            "NO_LOCAL_MATCHES_FOUND" in content
+            or "SEARCH_LIMIT_REACHED" in content
+            or content.startswith("Calculation error")
+        ):
             return 0
         if tool_name == "search_wellness_kb":
             return len(re.findall(r"^\[\d+\]\s+\(", content, flags=re.MULTILINE))
@@ -238,6 +260,7 @@ class WellnessAgentRunner:
         patient_query: str,
         on_step_callback: Optional[Callable[[str], None]] = None,
     ) -> Dict:
+        self._kb_call_counter = 0
         trace_log: List[TraceEvent] = []
         tool_usage_counts: Dict[str, int] = {}
         start_iso = datetime.now(timezone.utc).isoformat()
@@ -253,7 +276,7 @@ class WellnessAgentRunner:
                         ("user", patient_query),
                     ]
                 },
-                config={"recursion_limit": self.max_agent_turns * 2 + 1},
+                config={"recursion_limit": self.max_agent_turns * 2 + 3},
                 stream_mode="updates",
             )
 
