@@ -216,17 +216,40 @@ class WellnessAgentRunner:
 
         @tool
         def web_search_fallback(query_text: str) -> str:
-            """Runs live DuckDuckGo web search when local documents lack the required answer."""
+            """Runs live web/biomedical literature search when local documents lack the answer."""
+            snippets = []
+            # 1. Try DuckDuckGo first
             try:
-                snippets = []
                 with DDGS() as ddg_client:
                     for hit in ddg_client.text(query_text, max_results=3):
                         snippets.append(
                             f"- {hit.get('title')}: {hit.get('body')} ({hit.get('href')})"
                         )
-                return "\n".join(snippets) if snippets else "No web results returned."
-            except Exception as web_err:
-                return f"Web search unavailable: {web_err}"
+            except Exception:
+                pass
+
+            # 2. Fallback to Europe PMC biomedical API (reliable on university NAT networks)
+            if not snippets:
+                try:
+                    import urllib.parse
+                    encoded = urllib.parse.quote(query_text)
+                    epmc_url = (
+                        f"https://www.ebi.ac.uk/europepmc/webservices/rest/search"
+                        f"?query={encoded}&format=json&pageSize=3&resultType=core"
+                    )
+                    req = urllib.request.Request(epmc_url, headers={"User-Agent": "Mozilla/5.0"})
+                    with urllib.request.urlopen(req, timeout=10) as resp:
+                        payload = json.loads(resp.read().decode())
+                    for item in payload.get("resultList", {}).get("result", [])[:3]:
+                        title = item.get("title", "Biomedical Reference")
+                        abstract = (item.get("abstractText") or item.get("journalTitle") or "")[:260]
+                        pmid = item.get("pmid") or item.get("id", "")
+                        link = f"https://europepmc.org/article/MED/{pmid}" if pmid else "https://europepmc.org"
+                        snippets.append(f"- {title}: {abstract} ({link})")
+                except Exception as api_err:
+                    return f"Web search unavailable: {api_err}"
+
+            return "\n".join(snippets) if snippets else "No web results returned."
 
         return [
             search_wellness_kb,
