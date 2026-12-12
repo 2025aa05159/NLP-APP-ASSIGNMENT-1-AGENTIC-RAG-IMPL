@@ -1,3 +1,18 @@
+"""
+wellness_agent.py — Core Agentic RAG Orchestrator (Group 117)
+
+Implements the autonomous LangGraph ReAct agent for `nlp_app_wellness_rag`.
+Key responsibilities:
+  - Dynamic Groq model resolution with automatic fallback to active endpoints.
+  - Four-tool reasoning suite: metadata-filtered ChromaDB retrieval, compound
+    query decomposition, safe AST health math, and a 4-tier external web/biomedical
+    fallback cascade (DuckDuckGo -> NCBI PubMed -> Europe PMC -> Wikipedia).
+  - Deterministic per-tool call caps and single-layer bounded 429 retry logic
+    with clean per-attempt state resets.
+  - Observable Thought-Action-Observation trace logging, separated tool vs. LLM
+    latency accounting, post-generation citation validation, and JSON/CSV export.
+"""
+
 import ast
 import csv
 import io
@@ -20,15 +35,20 @@ from duckduckgo_search import DDGS
 
 from ingestion import DEFAULT_PERSIST_DIR, get_wellness_vectorstore
 
+# Load OPENAI_API_KEY (Groq key) and optional GROQ_MODEL from local .env if present.
 load_dotenv()
 
-MIN_RELEVANCE_SCORE = 0.15
-RETRIEVAL_TOP_K = 4
-MAX_KB_SEARCHES_PER_QUERY = 2
-MAX_WEB_SEARCHES_PER_QUERY = 2
-MAX_DECOMPOSE_PER_QUERY = 1
-MAX_PRACTICAL_RETRY_WAIT_SEC = 35.0
+# ---------------------------------------------------------------------------
+# Retrieval, Guardrail, and Retry Configuration
+# ---------------------------------------------------------------------------
+MIN_RELEVANCE_SCORE = 0.15          # Minimum ChromaDB similarity score before triggering fallback
+RETRIEVAL_TOP_K = 4                 # Number of chunks fetched per vector search (~550-650 tokens)
+MAX_KB_SEARCHES_PER_QUERY = 2       # Cap local KB calls to prevent infinite ReAct loops
+MAX_WEB_SEARCHES_PER_QUERY = 2      # Cap external fallback calls to bound latency
+MAX_DECOMPOSE_PER_QUERY = 1         # Allow query decomposition at most once per user prompt
+MAX_PRACTICAL_RETRY_WAIT_SEC = 35.0 # Skip auto-retry if Groq asks for a longer cooldown than this
 
+# Priority-ordered list of tool-capable Groq chat models checked during startup.
 PREFERRED_GROQ_MODELS = [
     "meta-llama/llama-4-maverick-17b-128e-instruct",
     "meta-llama/llama-4-scout-17b-16e-instruct",
@@ -39,7 +59,9 @@ PREFERRED_GROQ_MODELS = [
 
 
 def resolve_active_groq_model() -> str:
+    """Selects an active tool-capable Groq model via env override or live /models discovery."""
     override = os.getenv("GROQ_MODEL", "").strip()
+    # Ignore legacy default override so we pick from currently active tool-calling models.
     if override and override != "llama-3.3-70b-versatile":
         return override
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
@@ -50,6 +72,7 @@ def resolve_active_groq_model() -> str:
         )
         with urllib.request.urlopen(req, timeout=10) as resp:
             payload = json.loads(resp.read().decode())
+        # Filter out non-chat/specialized endpoints (audio, guardrails, embeddings, vision-only).
         available = [
             m["id"]
             for m in payload.get("data", [])
@@ -64,10 +87,14 @@ def resolve_active_groq_model() -> str:
         if available:
             return available[0]
     except Exception:
+        # Network issues or missing keys fall back safely to the lightweight default below.
         pass
     return "llama-3.1-8b-instant"
 
 
+# ---------------------------------------------------------------------------
+# Safe Arithmetic Evaluator (replaces Python eval() for clinical calculations)
+# ---------------------------------------------------------------------------
 SAFE_MATH_OPS = {
     ast.Add: operator.add,
     ast.Sub: operator.sub,
@@ -79,6 +106,7 @@ SAFE_MATH_OPS = {
 
 
 def _evaluate_math_node(node):
+    """Recursively evaluates an AST math expression using only allowlisted numeric operators."""
     if isinstance(node, ast.Constant) and isinstance(node.value, (int, float)):
         return node.value
     if isinstance(node, ast.BinOp) and type(node.op) in SAFE_MATH_OPS:
@@ -91,6 +119,9 @@ def _evaluate_math_node(node):
     raise ValueError("Unsupported mathematical expression.")
 
 
+# ---------------------------------------------------------------------------
+# Error Classification & Tool-Outcome Helpers
+# ---------------------------------------------------------------------------
 def _classify_llm_error(exc: Exception) -> Tuple[bool, Optional[float], str]:
     """Classifies Groq/OpenAI errors without leaking API keys or raw endpoints."""
     raw = str(exc)
@@ -102,6 +133,7 @@ def _classify_llm_error(exc: Exception) -> Tuple[bool, Optional[float], str]:
             "The language model service quota is currently exhausted. Please check API quota settings and retry later.",
         )
     if "429" in lower or "rate limit" in lower or "rate_limit" in lower or "too many requests" in lower:
+        # Extract Groq's suggested wait duration (e.g., "try again in 12.5s") when provided.
         delay_match = re.search(r"try again in\s+(\d+(?:\.\d+)?)\s*s", lower)
         retry_after = float(delay_match.group(1)) if delay_match else 4.0
         if retry_after > MAX_PRACTICAL_RETRY_WAIT_SEC:
@@ -137,6 +169,8 @@ def _is_tool_failure(content: str) -> bool:
 
 @dataclass
 class TraceEvent:
+    """Single step captured during an agent run for UI rendering and JSON/CSV export."""
+
     step_index: int
     event_type: str
     tool_name: str
@@ -145,6 +179,9 @@ class TraceEvent:
     payload_preview: str
 
 
+# ---------------------------------------------------------------------------
+# Main Agent Orchestrator
+# ---------------------------------------------------------------------------
 class WellnessAgentRunner:
     """Orchestrates dynamic tool routing with observable traces, measured tool latency, and citation validation."""
 
@@ -166,15 +203,23 @@ class WellnessAgentRunner:
             max_retries=0,
         )
         self.max_agent_turns = max_agent_turns
+
+        # Per-query guardrail counters (reset at the start of every run_query attempt).
         self._kb_call_counter = 0
         self._web_call_counter = 0
         self._decompose_call_counter = 0
+
+        # Citation registry mapping IDs ([S1], [W1], ...) to structured source metadata.
         self._citation_map: Dict[str, Dict] = {}
         # Page-level citation map: chunks from the same (source_file, page_number) share one [S#] ID.
         self._source_to_cid: Dict[Tuple[str, int], str] = {}
         self._next_source_idx = 1
         self._next_web_idx = 1
+
+        # Stores exact wall-clock execution durations measured inside each tool wrapper.
         self._tool_exec_durations: Dict[str, List[float]] = {}
+
+        # Bind the four specialized tools and compile the LangGraph ReAct state machine.
         self.tools = self._build_tool_suite()
         self.agent_graph = create_react_agent(
             model=self.llm_backbone,
@@ -192,6 +237,7 @@ class WellnessAgentRunner:
         if not metadatas:
             return "  (No documents currently indexed)"
 
+        # Group unique filenames under their ingestion format tag so the router stays corpus-agnostic.
         by_type: Dict[str, set] = {}
         for item in metadatas:
             if not item:
@@ -207,6 +253,7 @@ class WellnessAgentRunner:
         return "\n".join(lines)
 
     def _build_system_guidance(self) -> str:
+        """Constructs the ReAct routing prompt with the live indexed corpus catalogue and citation rules."""
         catalogue = self.get_corpus_catalogue()
         return (
             "You are the nlp_app_wellness_rag Healthcare & Wellness Agentic RAG assistant "
@@ -235,11 +282,13 @@ class WellnessAgentRunner:
         )
 
     def _record_tool_duration(self, tool_name: str, duration_ms: float) -> None:
+        """Appends a measured tool runtime (in ms) so observations report true execution latency."""
         self._tool_exec_durations.setdefault(tool_name, []).append(round(duration_ms, 1))
 
     def _register_local_citation(
         self, source_file: str, page_number: int, file_type: str, score: float
     ) -> str:
+        """Assigns or reuses a page-level [S#] citation ID for a retrieved local document chunk."""
         key = (source_file, int(page_number))
         if key in self._source_to_cid:
             return self._source_to_cid[key]
@@ -257,6 +306,7 @@ class WellnessAgentRunner:
         return cid
 
     def _register_web_citation(self, title: str, url: str) -> str:
+        """Assigns a unique [W#] citation ID for an external web or biomedical search result."""
         wid = f"W{self._next_web_idx}"
         self._next_web_idx += 1
         self._citation_map[wid] = {
@@ -268,6 +318,7 @@ class WellnessAgentRunner:
         return wid
 
     def _build_tool_suite(self):
+        """Constructs the four LangChain @tool callables bound to this runner's vector store and counters."""
         store_ref = self.wellness_store
         llm_ref = self.llm_backbone
         runner_ref = self
@@ -287,6 +338,7 @@ class WellnessAgentRunner:
                     "Do not call search_wellness_kb again; use other needed tools or write your final response."
                 )
 
+            # Validate optional metadata filter; unrecognized values gracefully degrade to unfiltered search.
             valid_types = {"long_pdf", "short_pdf", "text_faq", "image_ocr"}
             chroma_filter = {"file_type": file_type_filter} if file_type_filter in valid_types else None
             fallback_notice = ""
@@ -297,6 +349,7 @@ class WellnessAgentRunner:
                     k=RETRIEVAL_TOP_K,
                     filter=chroma_filter,
                 )
+                # If a metadata-filtered search misses the relevance bar, broaden once to the full index.
                 if chroma_filter is not None and (
                     not scored_hits or max(s for _, s in scored_hits) < MIN_RELEVANCE_SCORE
                 ):
@@ -320,6 +373,7 @@ class WellnessAgentRunner:
                     "Call web_search_fallback or state insufficient supporting evidence."
                 )
 
+            # Gate out low-similarity noise so out-of-domain queries route cleanly to external fallback.
             top_score = max(score for _, score in scored_hits)
             if top_score < MIN_RELEVANCE_SCORE:
                 runner_ref._record_tool_duration("search_wellness_kb", (time.perf_counter() - t0) * 1000)
@@ -328,6 +382,7 @@ class WellnessAgentRunner:
                     "Call web_search_fallback or synthesize only from verified context."
                 )
 
+            # Tag each returned chunk with its registered [S#] citation ID for downstream verification.
             formatted_hits = []
             for chunk, score in scored_hits:
                 src = str(chunk.metadata.get("source_file", "unknown"))
@@ -363,6 +418,7 @@ class WellnessAgentRunner:
             """Evaluates numerical health formulas (e.g., '78 / (1.74 ** 2)' for BMI)."""
             t0 = time.perf_counter()
             try:
+                # Parse into an AST expression rather than using eval() to block arbitrary code execution.
                 parsed_tree = ast.parse(math_expression, mode="eval")
                 computed_val = _evaluate_math_node(parsed_tree.body)
                 runner_ref._record_tool_duration("calculate_health_metric", (time.perf_counter() - t0) * 1000)
@@ -384,9 +440,10 @@ class WellnessAgentRunner:
                 )
 
             snippets = []
+            # Tracks whether failures were due to network/API errors vs. genuinely zero matching records.
             had_error = False
 
-            # 1. DuckDuckGo web search (short timeout so throttled cloud IPs fail fast)
+            # Tier 1: DuckDuckGo web search (short timeout so throttled cloud/NAT IPs fail fast)
             try:
                 with DDGS(timeout=4) as ddg_client:
                     for hit in ddg_client.text(query_text, max_results=3):
@@ -399,7 +456,7 @@ class WellnessAgentRunner:
             except Exception:
                 had_error = True
 
-            # 2. NCBI PubMed E-utilities API (official NLM JSON endpoint, fast & cloud-friendly)
+            # Tier 2: NCBI PubMed E-utilities API (official NLM JSON endpoint, fast & cloud-friendly)
             if not snippets:
                 try:
                     encoded = urllib.parse.quote(query_text)
@@ -427,11 +484,12 @@ class WellnessAgentRunner:
                             link = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
                             wid = runner_ref._register_web_citation(title, link)
                             snippets.append(f"[{wid}] {title} ({source}, {pubdate}) ({link})")
+                    # Clear error flag once an upstream tier responds cleanly (even with 0 matches).
                     had_error = False
                 except Exception:
                     had_error = True
 
-            # 3. Europe PMC REST API fallback
+            # Tier 3: Europe PMC REST API fallback (rich biomedical abstracts when PubMed has no hits)
             if not snippets:
                 try:
                     encoded = urllib.parse.quote(query_text)
@@ -453,7 +511,7 @@ class WellnessAgentRunner:
                 except Exception:
                     had_error = True
 
-            # 4. Wikipedia Search API fallback for broad clinical/guideline topics
+            # Tier 4: Wikipedia Search API fallback for broad clinical/guideline topics
             if not snippets:
                 try:
                     encoded = urllib.parse.quote(query_text)
@@ -466,6 +524,7 @@ class WellnessAgentRunner:
                         wdata = json.loads(resp.read().decode())
                     for item in wdata.get("query", {}).get("search", [])[:3]:
                         title = item.get("title", "Wikipedia Reference")
+                        # Strip Wikipedia's HTML highlight spans before passing text to the LLM.
                         raw_snip = re.sub(r"<[^>]+>", "", item.get("snippet") or "")
                         slug = urllib.parse.quote(title.replace(" ", "_"))
                         link = f"https://en.wikipedia.org/wiki/{slug}"
@@ -491,6 +550,7 @@ class WellnessAgentRunner:
 
     @staticmethod
     def _count_results(tool_name: str, content: str) -> int:
+        """Counts structured items returned by a tool observation for telemetry reporting."""
         if "TOOL_LIMIT_REACHED" in content or _is_tool_failure(content):
             return 0
         if tool_name == "search_wellness_kb":
@@ -525,6 +585,7 @@ class WellnessAgentRunner:
         self, answer_text: str, succeeded_tools: Dict[str, int]
     ) -> Tuple[List[str], List[Dict], List[str], str, int]:
         """Validates bracket citation IDs against retrieved sources and flags unsupported/uncited claims."""
+        # Support both ASCII brackets [S1] and full-width brackets 【S1】 occasionally emitted by LLMs.
         referenced_ids = sorted(set(re.findall(r"[\[【](S\d+|W\d+)[\]】]", answer_text)))
         valid_labels: List[str] = []
         valid_details: List[Dict] = []
@@ -541,6 +602,7 @@ class WellnessAgentRunner:
             else:
                 valid_labels.append(f"[{cid}] {entry['url']}")
 
+        # Heuristic check for substantive prose lines (>= 40 chars) that omit any citation marker.
         uncited_lines = 0
         for raw_line in answer_text.splitlines():
             line = raw_line.strip()
@@ -551,6 +613,7 @@ class WellnessAgentRunner:
             if not re.search(r"[\[【](S\d+|W\d+)[\]】]", line):
                 uncited_lines += 1
 
+        # Classify overall grounding status transparently (ID check only; not NLI entailment).
         if invalid_ids:
             status = f"Unsupported citation IDs detected ({', '.join(invalid_ids)}); manual verification required"
         elif succeeded_tools.get("calculate_health_metric", 0) > 0 and len(succeeded_tools) == 1:
@@ -572,12 +635,14 @@ class WellnessAgentRunner:
         patient_query: str,
         on_step_callback: Optional[Callable[[str], None]] = None,
     ) -> Dict:
+        """Executes a single user query through the ReAct graph and returns the grounded answer and trace report."""
         start_iso = datetime.now(timezone.utc).isoformat()
         run_start = time.perf_counter()
         final_answer = "Unable to generate a grounded response within the step limit."
         llm_error_status: Optional[str] = None
         system_prompt = self._build_system_guidance()
 
+        # Bounded 2-attempt loop: retries at most once on short transient Groq 429 rate limits.
         attempt = 0
         while attempt < 2:
             attempt += 1
@@ -611,6 +676,7 @@ class WellnessAgentRunner:
                             ("user", patient_query),
                         ]
                     },
+                    # Allow up to max_agent_turns tool+LLM cycles plus small buffer for final synthesis.
                     config={"recursion_limit": self.max_agent_turns * 2 + 3},
                     stream_mode="updates",
                 )
@@ -620,6 +686,7 @@ class WellnessAgentRunner:
 
                     for _, node_payload in state_update.items():
                         for msg in node_payload.get("messages", []):
+                            # Branch 1: LLM emitted one or more tool calls -> log Thought + Action events.
                             if hasattr(msg, "tool_calls") and msg.tool_calls:
                                 observed_llm_orchestration_ms += delta_ms
                                 last_checkpoint = now
@@ -656,11 +723,13 @@ class WellnessAgentRunner:
                                     if on_step_callback:
                                         on_step_callback(f"Step {step_counter} — Action: `{t_name}`")
 
+                            # Branch 2: Tool returned an observation -> reconcile measured latency and status.
                             elif getattr(msg, "type", None) == "tool":
                                 step_counter += 1
                                 t_name = msg.name or "tool_output"
                                 last_checkpoint = now
 
+                                # Match this tool message to its corresponding measured duration recorded in-tool.
                                 idx = duration_cursors.get(t_name, 0)
                                 durations = self._tool_exec_durations.get(t_name, [])
                                 tool_dur_ms = durations[idx] if idx < len(durations) else delta_ms
@@ -680,6 +749,7 @@ class WellnessAgentRunner:
                                     else:
                                         succeeded_calls[t_name] = succeeded_calls.get(t_name, 0) + 1
 
+                                # Track the most recent non-blocked external fallback outcome for telemetry.
                                 if t_name == "web_search_fallback" and not is_blocked:
                                     if text_out.startswith("WEB_SEARCH_SUCCESS"):
                                         web_search_status = "WEB_SEARCH_SUCCESS"
@@ -705,6 +775,7 @@ class WellnessAgentRunner:
                                         f"({res_count} result(s), measured {tool_dur_ms} ms)"
                                     )
 
+                            # Branch 3: Final AI synthesis message (no further tool calls).
                             elif getattr(msg, "type", None) == "ai" and msg.content:
                                 observed_llm_orchestration_ms += delta_ms
                                 last_checkpoint = now
@@ -725,6 +796,7 @@ class WellnessAgentRunner:
                     on_step_callback(friendly_msg)
                 break
 
+        # Post-run citation audit and structured telemetry assembly.
         total_latency_ms = round((time.perf_counter() - run_start) * 1000, 1)
         if llm_error_status:
             valid_citations, citation_details, invalid_citations, uncited_lines = [], [], [], 0
@@ -774,11 +846,16 @@ class WellnessAgentRunner:
         }
 
 
+# ---------------------------------------------------------------------------
+# Trace Export Helpers (Streamlit UI downloads & offline evaluation logs)
+# ---------------------------------------------------------------------------
 def export_trace_as_json(run_report: Dict) -> str:
+    """Serializes the complete run report (response, citations, and trace events) to pretty JSON."""
     return json.dumps(run_report, indent=2)
 
 
 def export_trace_as_csv(run_report: Dict) -> str:
+    """Flattens step-level trace events into a CSV string for spreadsheet/latency inspection."""
     buffer = io.StringIO()
     fieldnames = [
         "step_index",
