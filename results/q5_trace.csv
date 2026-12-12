@@ -1,8 +1,31 @@
 step_index,event_type,tool_name,result_count,latency_ms,payload_preview
-1,action,search_wellness_kb,0,653.0,"{""file_type_filter"": ""image_ocr"", ""search_query"": ""blood pressure categories chart""}"
-2,observation,search_wellness_kb,4,672.8,"[1] (Dietary_Guidelines_for_Americans-2020-2025-compressed.pdf | long_pdf | p.18 | score=0.61): bone mass and muscle strength.
-a For adults, hypertension is defined as systolic blood pressure (SBP) >130 mm Hg and/or a diastolic blood pressure (DBP) >90 mm Hg. 
-b For children, hypertension was defined using the 2017 American Academy of Pediatrics (AAP) Clinical Practice Guideline. 
-c The types of cancer included here are not a complete list of all diet- and physical activity-related cancers.
+1,thought,llm_router,0,718.6,Selected local KB search (image_ocr) for 'blood pressure categories'
+2,action,search_wellness_kb,0,0.0,"{""file_type_filter"": ""image_ocr"", ""search_query"": ""blood pressure categories""}"
+3,observation,search_wellness_kb,2,39.7,"[S1] (aha_blood_pressure_chart.png | image_ocr | p.1 | score=0.71): AHA ADULT BLOOD PRESSURE CLASSIFICATION TABLE
 
-[2]"
+Source: American Heart Association (heart.org)
+
+Category | Systolic (mm Hg) | Diastolic
+Normal |Less than 120 |Less than 80
+Elevated |120to129  |Less than 80
+High BP Stage 1 |130to139 |80to89
+High BP Stage 2 {140 orhigher | 90 or higher
+
+Hypertensive Crisis | Higher than 180 | Higher than 120
+
+[S2] (cdc_bmi_classification_chart.png | image_ocr | p.1 | score=0.51): CDC ADULT BODY MASS INDEX (BMI) CLASSIFICATION TABLE
+
+Source: Centers for Disease Control and Prevention (cdc.gov/bmi)"
+4,thought,llm_router,0,510.5,Selected external web fallback for '2023 WHO hypertension guidelines blood pressure categories clinical targets'
+5,action,web_search_fallback,0,0.0,"{""query_text"": ""2023 WHO hypertension guidelines blood pressure categories clinical targets""}"
+6,observation,web_search_fallback,3,328.0,"WEB_SEARCH_SUCCESS:
+[W1] Blood Pressure Classification Status in Children With CKD Following Adoption of the 2017 American Academy of Pediatrics Guideline. (American journal of kidney diseases : the official journal of the National Kidney Foundation, 2023 May) (https://pubmed.ncbi.nlm.nih.gov/36521780/)
+[W2] Reclassification of Adolescent Ambulatory Prehypertension and Unclassified Blood Pressures by 2022 American Heart Association Pediatric Ambulatory Blood Pressure Monitoring Guidelines. (Research square, 2023 Jun 26) (https://pubmed.ncbi.nlm.nih.gov/37461555/)
+[W3] Resistant hypertension in"
+7,thought,llm_router,0,701.7,Selected external web fallback for 'WHO 2023 hypertension guideline blood pressure categories target'
+8,action,web_search_fallback,0,0.0,"{""query_text"": ""WHO 2023 hypertension guideline blood pressure categories target""}"
+9,observation,web_search_fallback,1,375.8,"WEB_SEARCH_SUCCESS:
+[W4] Blood Pressure Classification Status in Children With CKD Following Adoption of the 2017 American Academy of Pediatrics Guideline. (American journal of kidney diseases : the official journal of the National Kidney Foundation, 2023 May) (https://pubmed.ncbi.nlm.nih.gov/36521780/)"
+10,thought,llm_router,0,483.3,Selected external web fallback for 'WHO global hypertension guideline 2023 blood pressure categories'
+11,action,web_search_fallback,0,0.0,"{""query_text"": ""WHO global hypertension guideline 2023 blood pressure categories""}"
+12,observation,web_search_fallback,0,0.0,TOOL_LIMIT_REACHED: Web search limit reached. Do not call web_search_fallback again; synthesize from retrieved evidence.

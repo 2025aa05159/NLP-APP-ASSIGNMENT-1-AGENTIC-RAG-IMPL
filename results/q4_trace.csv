@@ -1,21 +1,31 @@
 step_index,event_type,tool_name,result_count,latency_ms,payload_preview
-1,action,search_wellness_kb,0,6478.3,"{""file_type_filter"": ""text_faq"", ""search_query"": ""BMI categories obesity tier chart""}"
-2,observation,search_wellness_kb,2,6491.5,"[1] (hydration_and_fever_faq.txt | text_faq | p.1 | score=0.32): Q: What is the standard WHO Oral Rehydration Salts (ORS) osmolarity formulation?
-A: Standard reduced-osmolarity WHO ORS contains 75 mmol/L sodium, 75 mmol/L glucose, 20 mmol/L potassium, 65 mmol/L chloride, and 10 mmol/L citrate, with a total osmolarity of 245 mOsm/L.
+1,thought,llm_router,0,742.5,Selected local KB search (image_ocr) for 'BMI classification tiers obesity chart'
+2,action,search_wellness_kb,0,0.0,"{""file_type_filter"": ""image_ocr"", ""search_query"": ""BMI classification tiers obesity chart""}"
+3,observation,search_wellness_kb,2,38.8,"[S1] (cdc_bmi_classification_chart.png | image_ocr | p.1 | score=0.73): CDC ADULT BODY MASS INDEX (BMI) CLASSIFICATION TABLE
 
-Q: When does an adult fever require urgent medical evaluation?
-A: Seek immediate medical care if body temperature exceeds 39.4 C (103 F), lasts more than 3 days, or "
-3,action,search_wellness_kb,0,7125.9,"{""file_type_filter"": ""text_faq"", ""search_query"": ""BMI classification chart obesity tier""}"
-4,observation,search_wellness_kb,2,7138.6,"[1] (hydration_and_fever_faq.txt | text_faq | p.1 | score=0.36): Q: What is the standard WHO Oral Rehydration Salts (ORS) osmolarity formulation?
-A: Standard reduced-osmolarity WHO ORS contains 75 mmol/L sodium, 75 mmol/L glucose, 20 mmol/L potassium, 65 mmol/L chloride, and 10 mmol/L citrate, with a total osmolarity of 245 mOsm/L.
+Source: Centers for Disease Control and Prevention (cdc.gov/bmi)
 
-Q: When does an adult fever require urgent medical evaluation?
-A: Seek immediate medical care if body temperature exceeds 39.4 C (103 F), lasts more than 3 days, or "
-5,action,search_wellness_kb,0,21721.7,"{""file_type_filter"": ""text_faq"", ""search_query"": ""BMI categories""}"
-6,observation,search_wellness_kb,0,21723.2,STOP_TOOL_CALLS: Local KB search limit reached. Do not call search_wellness_kb again; write your final response now.
-7,action,calculate_health_metric,0,31488.2,"{""math_expression"": ""92 / (1.68 ** 2)""}"
-8,observation,calculate_health_metric,1,31489.8,32.6
-9,action,web_search_fallback,0,38299.6,"{""query_text"": ""WHO BMI classification categories obesity class I""}"
-10,observation,web_search_fallback,0,49892.8,Web search unavailable: The read operation timed out
-11,action,calculate_health_metric,0,50616.0,"{""math_expression"": ""92 * 1.2""}"
-12,observation,calculate_health_metric,1,50617.7,110.4
+BMI Range (kg/m2) | Weight Status Category
+Below 18.5 | Underweight
+
+18.5 to 24.9 | Healthy Weight
+
+25.0 to 29.9 | Overweight
+
+30.0 to 34.9 | Class 1 Obesity
+
+35.0 to 39.9 | Class 2 Obesity
+
+40.0 or greater | Class 3 Obesity (Severe Obesity)
+
+[S2] (aha_blood_pressure_chart.png | image_ocr | p.1 | score=0.49): AHA ADULT BLOOD PRESSURE CLASSIFICATION TABLE
+
+Source: American Heart Association (heart.org)
+
+Ca"
+4,thought,llm_router,0,481.0,Selected calculator for '92 / (1.68 ** 2)'
+5,action,calculate_health_metric,0,0.0,"{""math_expression"": ""92 / (1.68 ** 2)""}"
+6,observation,calculate_health_metric,1,0.1,32.6
+7,thought,llm_router,0,282.4,Selected calculator for '92 * 1.2'
+8,action,calculate_health_metric,0,0.0,"{""math_expression"": ""92 * 1.2""}"
+9,observation,calculate_health_metric,1,0.0,110.4

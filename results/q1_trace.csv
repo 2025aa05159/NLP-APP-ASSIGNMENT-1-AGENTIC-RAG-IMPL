@@ -1,24 +1,17 @@
 step_index,event_type,tool_name,result_count,latency_ms,payload_preview
-1,action,search_wellness_kb,0,928.6,"{""file_type_filter"": ""short_pdf"", ""search_query"": ""Dietary Guidelines for Americans core food groups nutrient-dense dietary patterns life stages added sugars limit sodium limit""}"
-2,observation,search_wellness_kb,4,2514.7,"[1] (NIH_VitaminD_FactSheet.pdf | short_pdf | p.4 | score=0.59): when it is not possible otherwise to meet needs for one or 
-more nutrients (for example, during specific life stages such as 
-pregnancy). For more information about building a healthy 
-dietary pattern, see the Dietary Guidelines for Americans and 
-the U.S. Department of Agriculture’s MyPlate.
-Where can I find out more about vitamin D?
-For more information on vitamin D:
-•  Office of Dietary Supplements, Health Professional Fact 
-She"
-3,action,search_wellness_kb,0,3192.8,"{""file_type_filter"": ""short_pdf"", ""search_query"": ""\""core food groups\"" \""Dietary Guidelines for Americans\""""}"
-4,observation,search_wellness_kb,4,3206.8,"[1] (NIH_VitaminD_FactSheet.pdf | short_pdf | p.3 | score=0.62): beverages, according to the federal government’s Dietary 
-Guidelines for Americans. Foods contain vitamins, minerals, 
-dietary fiber and other components that benefit health. In 
-some cases, fortified foods and dietary supplements are useful 
-3 • VITAMIN D FACT SHEET FOR CONSUMERS
-
-[2] (NIH_VitaminD_FactSheet.pdf | short_pdf | p.4 | score=0.57): when it is not possible otherwise to meet needs for one or 
-more nutrients (for example"
-5,action,search_wellness_kb,0,3708.9,"{""file_type_filter"": ""short_pdf"", ""search_query"": ""\""Dietary Guidelines for Americans\"" \""added sugars\"" \""limit\""""}"
-6,observation,search_wellness_kb,0,3710.6,STOP_TOOL_CALLS: Local KB search limit reached. Do not call search_wellness_kb again; write your final response now.
-7,action,web_search_fallback,0,4392.8,"{""query_text"": ""Dietary Guidelines for Americans core food groups nutrient-dense dietary patterns life stages added sugars limit sodium limit""}"
-8,observation,web_search_fallback,0,15816.8,Web search unavailable: The read operation timed out
+1,thought,llm_router,0,802.5,Selected local KB search (long_pdf) for 'core food groups nutrient-dense dietary patterns life stages added sugars limit '
+2,action,search_wellness_kb,0,0.0,"{""file_type_filter"": ""long_pdf"", ""search_query"": ""core food groups nutrient-dense dietary patterns life stages added sugars limit sodium limit Dietary Guidelines for Americans 2020-2025""}"
+3,observation,search_wellness_kb,4,138.5,"[S1] (Dietary_Guidelines_for_Americans-2020-2025-compressed.pdf | long_pdf | p.13 | score=0.82): Dietary Guidelines for Americans, 2020-2025  |  Executive Summary  |  Page x 
+4 Limit foods and beverages higher in added sugars, saturated fat, and sodium, and 
+limit alcoholic beverages� 
+At every life stage, meeting food group recommendations—even with nutrient-dense choices—requires most 
+of a person’s daily calorie needs and sodium limits. A healthy dietary pattern doesn’t have much room for 
+extra added sugars, saturated fat, or sodium—or for alcoholic beverages. A small amount of added sugar"
+4,thought,llm_router,0,615.0,Selected local KB search (long_pdf) for 'added sugars limit 10% of calories per day sodium less than 2300 mg Dietary Guid'
+5,action,search_wellness_kb,0,0.0,"{""file_type_filter"": ""long_pdf"", ""search_query"": ""added sugars limit 10% of calories per day sodium less than 2300 mg Dietary Guidelines 2020-2025""}"
+6,observation,search_wellness_kb,4,64.3,"[S1] (Dietary_Guidelines_for_Americans-2020-2025-compressed.pdf | long_pdf | p.13 | score=0.79): saturated fat, or sodium can be added to nutrient-dense foods and beverages to help meet food group 
+recommendations, but foods and beverages high in these components should be limited. Limits are: 
+• Added sugars—Less than 10 percent of calories per day starting at age 2. Avoid foods and beverages with 
+added sugars for those younger than age 2.
+• Saturated fat—Less than 10 percent of calories per day starting at age 2. 
+• Sodium—Less than 2,300 milligrams per day—and even less for children younge"
