@@ -1,3 +1,17 @@
+"""
+app.py — Interactive Streamlit Web Interface for `nlp_app_wellness_rag` (Group 117)
+
+Provides the two-column Healthcare & Wellness Agentic RAG frontend:
+  - Sidebar: BITS Pilani WILP branding, one-click ingestion of the committed
+    `wellness_corpus/` folder, drag-and-drop multi-format uploader (PDF, TXT,
+    PNG, JPG), vector store reset, and execution trace visibility toggle.
+  - Main Workspace: Natural-language query input with live `st.status` streaming
+    of Thought-Action-Observation updates.
+  - Results View: Grounded answer with validated [S#]/[W#] citations and latency
+    telemetry on the left; expandable step-by-step trace log with one-click
+    .JSON and .CSV exports on the right.
+"""
+
 from pathlib import Path
 import tempfile
 import streamlit as st
@@ -14,6 +28,9 @@ from wellness_agent import (
     export_trace_as_csv,
 )
 
+# ---------------------------------------------------------------------------
+# Page Configuration & One-Time Startup Initialization
+# ---------------------------------------------------------------------------
 st.set_page_config(
     page_title="nlp_app_wellness_rag — Healthcare & Wellness Agentic RAG | Group 117",
     page_icon="🩺",
@@ -21,6 +38,8 @@ st.set_page_config(
     initial_sidebar_state="expanded",
 )
 
+# Auto-index the committed wellness_corpus/ once per session if ChromaDB starts empty
+# (e.g., on fresh Colab runtimes, Prayogshala VM resets, or Streamlit Community Cloud).
 if "auto_ingested" not in st.session_state:
     store = get_wellness_vectorstore()
     if store._collection.count() == 0:
@@ -34,9 +53,13 @@ if "auto_ingested" not in st.session_state:
                 index_documents_into_chroma(local_files)
     st.session_state.auto_ingested = True
 
+# Persist the most recent agent run across Streamlit reruns (e.g., when toggling trace view or downloading).
 if "last_report" not in st.session_state:
     st.session_state.last_report = None
 
+# ---------------------------------------------------------------------------
+# Sidebar: Branding, Knowledge Base Management & Trace Visibility Toggle
+# ---------------------------------------------------------------------------
 with st.sidebar:
     logo_file = Path("assets/bits_pilani_logo.png")
     if logo_file.exists():
@@ -46,6 +69,7 @@ with st.sidebar:
     st.divider()
 
     st.header("Knowledge Base Controls")
+    # Re-ingest all supported files from the local wellness_corpus/ directory (deduplicated by filename).
     if st.button("Ingest Local wellness_corpus/ Folder", type="primary", use_container_width=True):
         corpus_dir = Path("wellness_corpus")
         local_files = sorted(
@@ -66,6 +90,7 @@ with st.sidebar:
                 st.warning(f"Cleanup warnings: {stats['warnings']}")
 
     st.divider()
+    # Allow ad-hoc multi-format document uploads; files are staged temporarily before parsing/OCR.
     uploaded_files = st.file_uploader(
         "Or upload additional docs (PDF, TXT, PNG, JPG)",
         type=["pdf", "txt", "png", "jpg", "jpeg"],
@@ -74,6 +99,7 @@ with st.sidebar:
 
     if st.button("Ingest Uploaded Files", use_container_width=True) and uploaded_files:
         saved_paths = []
+        # Stage uploaded bytes into a temporary directory that auto-cleans once indexing finishes.
         with tempfile.TemporaryDirectory() as staging_dir:
             for uf in uploaded_files:
                 dest = Path(staging_dir) / uf.name
@@ -89,6 +115,7 @@ with st.sidebar:
         if stats.get("warnings"):
             st.warning(f"Cleanup warnings: {stats['warnings']}")
 
+    # Drop only the target ChromaDB collection so the user can rebuild a clean index on demand.
     if st.button("Reset Knowledge Base", use_container_width=True):
         reset_wellness_vectorstore()
         st.info("ChromaDB index cleared. Click ingest to rebuild.")
@@ -96,6 +123,9 @@ with st.sidebar:
     st.divider()
     show_agent_trace = st.toggle("Show Agent Execution Trace", value=True)
 
+# ---------------------------------------------------------------------------
+# Main Workspace: Header, Query Input & Real-Time Agent Execution
+# ---------------------------------------------------------------------------
 st.title("🩺 nlp_app_wellness_rag — Healthcare & Wellness Agentic RAG")
 st.caption("BITS Pilani WILP | NLP Applications Assignment 1 (Group 117) — Multi-Format Ingestion, Tool-Based Reasoning & Grounded Retrieval")
 st.markdown("---")
@@ -119,10 +149,14 @@ if st.button("Run Agent", type="primary") and user_question.strip():
         )
     st.session_state.last_report = report
 
+# ---------------------------------------------------------------------------
+# Two-Column Output: Grounded Answer (Left) & Execution Trace / Exports (Right)
+# ---------------------------------------------------------------------------
 if st.session_state.last_report:
     report = st.session_state.last_report
     col_answer, col_trace = st.columns([1.2, 1.0], gap="large")
 
+    # Left column: synthesized markdown response, citation verification, and latency/tool summary.
     with col_answer:
         st.subheader("Final Agent Response")
         st.markdown(report["final_response"])
@@ -142,6 +176,7 @@ if st.session_state.last_report:
             f"Failed: {tb.get('failed', {})} | Blocked: {tb.get('blocked', {})}"
         )
 
+    # Right column: expandable Thought-Action-Observation trace cards and JSON/CSV download buttons.
     with col_trace:
         st.subheader("Agent Execution Trace & Tools Invoked")
         if show_agent_trace:
@@ -152,6 +187,7 @@ if st.session_state.last_report:
                     f"Step {ev['step_index']} — {ev['event_type'].upper()} "
                     f"({ev['tool_name']}) | {ev['latency_ms']} ms"
                 )
+                # Expand Action steps by default so tool arguments are immediately visible for review.
                 with st.expander(label, expanded=(ev["event_type"] == "action")):
                     st.code(ev["payload_preview"], language="text")
         else:
