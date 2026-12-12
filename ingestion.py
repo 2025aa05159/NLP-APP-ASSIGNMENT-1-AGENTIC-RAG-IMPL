@@ -1,3 +1,4 @@
+from functools import lru_cache
 import os
 import shutil
 from pathlib import Path
@@ -26,6 +27,12 @@ elif shutil.which("tesseract"):
     pytesseract.pytesseract.tesseract_cmd = shutil.which("tesseract")
 
 
+@lru_cache(maxsize=1)
+def get_embedding_model() -> HuggingFaceEmbeddings:
+    """Loads BAAI/bge-small-en-v1.5 once per process to avoid repeated reloads."""
+    return HuggingFaceEmbeddings(model_name="BAAI/bge-small-en-v1.5")
+
+
 def extract_text_from_image(img_path: Path) -> str:
     """Converts health charts/tables to grayscale and runs local Tesseract OCR."""
     try:
@@ -44,11 +51,9 @@ def parse_uploaded_file(file_path: Path) -> Tuple[List[Document], str]:
         raise ValueError(f"Unsupported file format: {suffix}")
 
     extracted_docs: List[Document] = []
-
     if suffix == ".pdf":
         reader = PdfReader(str(file_path))
         doc_category = "long_pdf" if len(reader.pages) >= LONG_PDF_PAGE_THRESHOLD else "short_pdf"
-
         for page_idx, page_obj in enumerate(reader.pages, start=1):
             page_text = (page_obj.extract_text() or "").strip()
             if not page_text:
@@ -81,67 +86,67 @@ def parse_uploaded_file(file_path: Path) -> Tuple[List[Document], str]:
         return extracted_docs, "text_faq"
 
     ocr_content = extract_text_from_image(file_path)
-    if ocr_content:
-        extracted_docs.append(
-            Document(
-                page_content=ocr_content,
-                metadata={
-                    "source_file": file_path.name,
-                    "file_type": "image_ocr",
-                    "page_number": 1,
-                },
-            )
+    if not ocr_content:
+        raise RuntimeError("Image skipped: No text could be extracted.")
+
+    extracted_docs.append(
+        Document(
+            page_content=ocr_content,
+            metadata={
+                "source_file": file_path.name,
+                "file_type": "image_ocr",
+                "page_number": 1,
+            },
         )
+    )
     return extracted_docs, "image_ocr"
 
 
 def get_wellness_vectorstore(persist_dir: str = DEFAULT_PERSIST_DIR) -> Chroma:
-    """Loads or initializes the persistent ChromaDB store with BAAI/bge-small-en-v1.5."""
-    embedder = HuggingFaceEmbeddings(model_name="BAAI/bge-small-en-v1.5")
+    """Loads or initializes the persistent ChromaDB store using the cached embedder."""
     return Chroma(
         collection_name=COLLECTION_NAME,
-        embedding_function=embedder,
+        embedding_function=get_embedding_model(),
         persist_directory=persist_dir,
     )
 
 
-def reset_wellness_vectorstore(persist_dir: str = DEFAULT_PERSIST_DIR) -> None:
-    """Clears the persisted ChromaDB directory so the knowledge base can be rebuilt cleanly."""
-    db_path = Path(persist_dir)
-    if db_path.exists():
-        shutil.rmtree(db_path)
+def reset_wellness_vectorstore(persist_dir: str = DEFAULT_PERSIST_DIR) -> Chroma:
+    """Deletes only the target ChromaDB collection and returns a fresh collection handle."""
+    store = get_wellness_vectorstore(persist_dir)
+    store.delete_collection()
+    return get_wellness_vectorstore(persist_dir)
 
 
-def _purge_existing_source(store: Chroma, source_filename: str) -> None:
-    """Deletes prior chunks for the same filename so re-uploads never create duplicates."""
+def _get_existing_source_ids(store: Chroma, source_filename: str) -> List[str]:
+    """Returns existing chunk IDs for a filename so old entries are removed after replacement insertion."""
     try:
         existing = store._collection.get(where={"source_file": source_filename})
-        if existing and existing.get("ids"):
-            store._collection.delete(ids=existing["ids"])
-    except Exception as purge_err:
-        print(f"[Dedup Warning] Could not purge {source_filename}: {purge_err}")
+        return list(existing.get("ids") or []) if existing else []
+    except Exception as lookup_err:
+        print(f"[Dedup Warning] Could not inspect existing chunks for {source_filename}: {lookup_err}")
+        return []
 
 
 def index_documents_into_chroma(
     file_paths: List[Path],
     persist_dir: str = DEFAULT_PERSIST_DIR,
 ) -> Dict:
-    """Bulk-ingests mixed files, deduplicates by source_file, chunks, and indexes into Chroma."""
+    """Bulk-ingests mixed files, replaces prior chunks by source_file (best-effort), and reports cleanup warnings."""
     dietary_chunker = RecursiveCharacterTextSplitter(
         chunk_size=CLINICAL_CHUNK_SIZE,
         chunk_overlap=CLINICAL_CHUNK_OVERLAP,
         separators=["\n\n", "\n", ". ", " ", ""],
     )
-
     wellness_store = get_wellness_vectorstore(persist_dir)
     ingestion_summary = {
         "files_processed": 0,
         "chunks_added": 0,
         "by_type": {},
         "skipped": [],
+        "warnings": [],
     }
 
-    all_chunks: List[Document] = []
     for path_item in file_paths:
         try:
             parsed_docs, category_tag = parse_uploaded_file(path_item)
@@ -149,19 +154,28 @@ def index_documents_into_chroma(
                 ingestion_summary["skipped"].append(f"{path_item.name} (no extractable text)")
                 continue
 
-            _purge_existing_source(wellness_store, path_item.name)
             split_chunks = dietary_chunker.split_documents(parsed_docs)
-            all_chunks.extend(split_chunks)
+            if not split_chunks:
+                ingestion_summary["skipped"].append(f"{path_item.name} (no chunks produced)")
+                continue
+
+            old_ids = _get_existing_source_ids(wellness_store, path_item.name)
+            wellness_store.add_documents(split_chunks)
+            if old_ids:
+                try:
+                    wellness_store._collection.delete(ids=old_ids)
+                except Exception as cleanup_err:
+                    ingestion_summary["warnings"].append(
+                        f"{path_item.name}: new chunks added, but failed to delete {len(old_ids)} prior chunk(s) "
+                        f"({cleanup_err}); duplicates may remain."
+                    )
 
             ingestion_summary["files_processed"] += 1
+            ingestion_summary["chunks_added"] += len(split_chunks)
             ingestion_summary["by_type"][category_tag] = (
                 ingestion_summary["by_type"].get(category_tag, 0) + len(split_chunks)
             )
         except Exception as err:
-            ingestion_summary["skipped"].append(f"{path_item.name} ({err})")
-
-    if all_chunks:
-        wellness_store.add_documents(all_chunks)
-        ingestion_summary["chunks_added"] = len(all_chunks)
+            ingestion_summary["skipped"].append(f"{path_item.name}: {err}")
 
     return ingestion_summary

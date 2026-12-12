@@ -62,6 +62,8 @@ with st.sidebar:
             st.json(stats["by_type"])
             if stats["skipped"]:
                 st.warning(f"Skipped files: {stats['skipped']}")
+            if stats.get("warnings"):
+                st.warning(f"Cleanup warnings: {stats['warnings']}")
 
     st.divider()
     uploaded_files = st.file_uploader(
@@ -84,6 +86,8 @@ with st.sidebar:
         st.json(stats["by_type"])
         if stats["skipped"]:
             st.warning(f"Skipped files: {stats['skipped']}")
+        if stats.get("warnings"):
+            st.warning(f"Cleanup warnings: {stats['warnings']}")
 
     if st.button("Reset Knowledge Base", use_container_width=True):
         reset_wellness_vectorstore()
@@ -102,6 +106,7 @@ user_question = st.text_input(
 )
 
 if st.button("Run Agent", type="primary") and user_question.strip():
+    # Fresh runner per query ensures no shared mutable state and fresh ChromaDB collection handle.
     runner = WellnessAgentRunner()
     with st.status("Running Healthcare Agent...", expanded=True) as status_box:
         report = runner.run_query(
@@ -121,12 +126,20 @@ if st.session_state.last_report:
     with col_answer:
         st.subheader("Final Agent Response")
         st.markdown(report["final_response"])
+        if report.get("grounding_status"):
+            st.caption(f"Grounding & Citation Status: {report['grounding_status']}")
+        if report.get("invalid_citations"):
+            st.warning(f"Unsupported citation IDs flagged: {report['invalid_citations']}")
         if report["citations"]:
-            st.caption("Detected Citations: " + " | ".join(report["citations"]))
+            st.caption("Validated Citations: " + " | ".join(report["citations"]))
+        tb = report.get("tool_call_breakdown", {})
+        lb = report.get("latency_breakdown", {})
         st.caption(
             f"Model: {report.get('model', 'Groq')} | "
-            f"Total latency: {report['total_latency_ms']} ms | "
-            f"Tools invoked: {report['tool_stats']}"
+            f"Total latency: {report['total_latency_ms']} ms "
+            f"(LLM & orchestration: {lb.get('observed_llm_and_orchestration_ms', 0.0)} ms) | "
+            f"Tools succeeded: {tb.get('succeeded', report['tool_stats'])} | "
+            f"Failed: {tb.get('failed', {})} | Blocked: {tb.get('blocked', {})}"
         )
 
     with col_trace:
