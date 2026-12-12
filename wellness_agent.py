@@ -572,30 +572,8 @@ class WellnessAgentRunner:
         patient_query: str,
         on_step_callback: Optional[Callable[[str], None]] = None,
     ) -> Dict:
-        self._kb_call_counter = 0
-        self._web_call_counter = 0
-        self._decompose_call_counter = 0
-        self._citation_map = {}
-        self._source_to_cid = {}
-        self._next_source_idx = 1
-        self._next_web_idx = 1
-        self._tool_exec_durations = {}
-
-        trace_log: List[TraceEvent] = []
-        attempted_calls: Dict[str, int] = {}
-        executed_calls: Dict[str, int] = {}
-        succeeded_calls: Dict[str, int] = {}
-        failed_calls: Dict[str, int] = {}
-        blocked_calls: Dict[str, int] = {}
-        measured_tool_ms: Dict[str, float] = {}
-        duration_cursors: Dict[str, int] = {}
-        web_search_status = "not_called"
-
         start_iso = datetime.now(timezone.utc).isoformat()
         run_start = time.perf_counter()
-        last_checkpoint = run_start
-        observed_llm_orchestration_ms = 0.0
-        step_counter = 0
         final_answer = "Unable to generate a grounded response within the step limit."
         llm_error_status: Optional[str] = None
         system_prompt = self._build_system_guidance()
@@ -603,6 +581,28 @@ class WellnessAgentRunner:
         attempt = 0
         while attempt < 2:
             attempt += 1
+            # Reset all per-attempt counters, citation maps, and trace buffers so a 429 retry starts cleanly.
+            self._kb_call_counter = 0
+            self._web_call_counter = 0
+            self._decompose_call_counter = 0
+            self._citation_map = {}
+            self._source_to_cid = {}
+            self._next_source_idx = 1
+            self._next_web_idx = 1
+            self._tool_exec_durations = {}
+
+            trace_log: List[TraceEvent] = []
+            attempted_calls: Dict[str, int] = {}
+            executed_calls: Dict[str, int] = {}
+            succeeded_calls: Dict[str, int] = {}
+            failed_calls: Dict[str, int] = {}
+            blocked_calls: Dict[str, int] = {}
+            measured_tool_ms: Dict[str, float] = {}
+            duration_cursors: Dict[str, int] = {}
+            web_search_status = "not_called"
+            observed_llm_orchestration_ms = 0.0
+            step_counter = 0
+            last_checkpoint = time.perf_counter()
             try:
                 stream_iter = self.agent_graph.stream(
                     {
