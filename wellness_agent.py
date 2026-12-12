@@ -27,7 +27,7 @@ RETRIEVAL_TOP_K = 4
 MAX_KB_SEARCHES_PER_QUERY = 2
 MAX_WEB_SEARCHES_PER_QUERY = 2
 MAX_DECOMPOSE_PER_QUERY = 1
-MAX_PRACTICAL_RETRY_WAIT_SEC = 30.0
+MAX_PRACTICAL_RETRY_WAIT_SEC = 35.0
 
 PREFERRED_GROQ_MODELS = [
     "meta-llama/llama-4-maverick-17b-128e-instruct",
@@ -386,8 +386,9 @@ class WellnessAgentRunner:
             snippets = []
             had_error = False
 
+            # 1. DuckDuckGo web search (short timeout so throttled cloud IPs fail fast)
             try:
-                with DDGS(timeout=8) as ddg_client:
+                with DDGS(timeout=4) as ddg_client:
                     for hit in ddg_client.text(query_text, max_results=3):
                         title = hit.get("title") or "Web Reference"
                         body = hit.get("body") or ""
@@ -398,6 +399,39 @@ class WellnessAgentRunner:
             except Exception:
                 had_error = True
 
+            # 2. NCBI PubMed E-utilities API (official NLM JSON endpoint, fast & cloud-friendly)
+            if not snippets:
+                try:
+                    encoded = urllib.parse.quote(query_text)
+                    esearch_url = (
+                        f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
+                        f"?db=pubmed&term={encoded}&retmode=json&retmax=3&sort=relevance"
+                    )
+                    req = urllib.request.Request(esearch_url, headers={"User-Agent": "Mozilla/5.0"})
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        search_data = json.loads(resp.read().decode())
+                    pmids = search_data.get("esearchresult", {}).get("idlist", [])[:3]
+                    if pmids:
+                        sum_url = (
+                            f"https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esummary.fcgi"
+                            f"?db=pubmed&id={','.join(pmids)}&retmode=json"
+                        )
+                        sreq = urllib.request.Request(sum_url, headers={"User-Agent": "Mozilla/5.0"})
+                        with urllib.request.urlopen(sreq, timeout=5) as sresp:
+                            sum_data = json.loads(sresp.read().decode()).get("result", {})
+                        for pmid in pmids:
+                            meta = sum_data.get(str(pmid), {})
+                            title = meta.get("title") or f"PubMed Article {pmid}"
+                            source = meta.get("fulljournalname") or meta.get("source") or "PubMed"
+                            pubdate = meta.get("pubdate") or ""
+                            link = f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
+                            wid = runner_ref._register_web_citation(title, link)
+                            snippets.append(f"[{wid}] {title} ({source}, {pubdate}) ({link})")
+                    had_error = False
+                except Exception:
+                    had_error = True
+
+            # 3. Europe PMC REST API fallback
             if not snippets:
                 try:
                     encoded = urllib.parse.quote(query_text)
@@ -406,7 +440,7 @@ class WellnessAgentRunner:
                         f"?query={encoded}&format=json&pageSize=3&resultType=core"
                     )
                     req = urllib.request.Request(epmc_url, headers={"User-Agent": "Mozilla/5.0"})
-                    with urllib.request.urlopen(req, timeout=15) as resp:
+                    with urllib.request.urlopen(req, timeout=5) as resp:
                         payload = json.loads(resp.read().decode())
                     for item in payload.get("resultList", {}).get("result", [])[:3]:
                         title = item.get("title", "Biomedical Reference")
@@ -415,6 +449,28 @@ class WellnessAgentRunner:
                         link = f"https://europepmc.org/article/MED/{pmid}" if pmid else "https://europepmc.org"
                         wid = runner_ref._register_web_citation(title, link)
                         snippets.append(f"[{wid}] {title}: {abstract} ({link})")
+                    had_error = False
+                except Exception:
+                    had_error = True
+
+            # 4. Wikipedia Search API fallback for broad clinical/guideline topics
+            if not snippets:
+                try:
+                    encoded = urllib.parse.quote(query_text)
+                    wiki_url = (
+                        f"https://en.wikipedia.org/w/api.php"
+                        f"?action=query&list=search&srsearch={encoded}&srlimit=3&format=json"
+                    )
+                    req = urllib.request.Request(wiki_url, headers={"User-Agent": "WellnessRAGAgent/1.0"})
+                    with urllib.request.urlopen(req, timeout=5) as resp:
+                        wdata = json.loads(resp.read().decode())
+                    for item in wdata.get("query", {}).get("search", [])[:3]:
+                        title = item.get("title", "Wikipedia Reference")
+                        raw_snip = re.sub(r"<[^>]+>", "", item.get("snippet") or "")
+                        slug = urllib.parse.quote(title.replace(" ", "_"))
+                        link = f"https://en.wikipedia.org/wiki/{slug}"
+                        wid = runner_ref._register_web_citation(title, link)
+                        snippets.append(f"[{wid}] {title}: {raw_snip} ({link})")
                     had_error = False
                 except Exception:
                     had_error = True
@@ -656,10 +712,11 @@ class WellnessAgentRunner:
                 break
             except Exception as exc:
                 is_transient_429, retry_delay, friendly_msg = _classify_llm_error(exc)
-                if is_transient_429 and attempt == 1 and step_counter == 0 and retry_delay:
+                if is_transient_429 and attempt == 1 and retry_delay and retry_delay <= MAX_PRACTICAL_RETRY_WAIT_SEC:
+                    wait_sec = retry_delay + 1.0
                     if on_step_callback:
-                        on_step_callback(f"Rate-limited by Groq; retrying once in {retry_delay:.1f}s...")
-                    time.sleep(retry_delay)
+                        on_step_callback(f"Rate-limited by Groq; retrying once in {wait_sec:.1f}s...")
+                    time.sleep(wait_sec)
                     last_checkpoint = time.perf_counter()
                     continue
                 final_answer = friendly_msg

@@ -2,6 +2,7 @@ from datetime import datetime
 import tempfile
 import re
 import time
+import sys
 from pathlib import Path
 from pypdf import PdfReader
 
@@ -21,7 +22,7 @@ from wellness_agent import (
 
 RUN_TIMESTAMP = datetime.now().strftime("run_%Y%m%d_%H%M%S")
 OUTPUT_DIR = Path("results_stage1_v3") / RUN_TIMESTAMP
-INTER_QUERY_PAUSE_SEC = 8.0
+INTER_QUERY_PAUSE_SEC = 35.0
 SEP_EQ = "========================================================================"
 SEP_DASH = "------------------------------------------------------------------------"
 
@@ -155,7 +156,11 @@ def main():
             ),
         ]
 
-        for idx, (qid, prompt, required_sources, smoke_terms) in enumerate(tests):
+        selected_ids = {arg.strip().lower() for arg in sys.argv[1:] if arg.strip()}
+        active_tests = [t for t in tests if not selected_ids or t[0].lower() in selected_ids]
+        assert active_tests, f"No test IDs matched {sorted(selected_ids)}. Valid IDs: {[t[0] for t in tests]}"
+
+        for idx, (qid, prompt, required_sources, smoke_terms) in enumerate(active_tests):
             if idx > 0:
                 time.sleep(INTER_QUERY_PAUSE_SEC)
 
@@ -174,14 +179,15 @@ def main():
 
             cited_files = [d.get("source_file", "") for d in rep["citation_details"] if d.get("kind") == "local"]
             lower_ans = rep["final_response"].lower()
-            norm_ans = re.sub(r"\s+", "", lower_ans)
+            # Strip whitespace and thousands commas so '2,300', '2 300', '2\u202f300', and '2300' all match
+            compact_ans = re.sub(r"[\s,]+", "", lower_ans)
             has_thought = any(ev["event_type"] == "thought" for ev in rep["trace_events"])
             tb = rep["tool_call_breakdown"]
 
             missing_sources = [s for s in required_sources if not any(s in f for f in cited_files)]
             missing_terms = [
                 t for t in smoke_terms
-                if t.lower() not in lower_ans and re.sub(r"\s+", "", t.lower()) not in norm_ans
+                if t.lower() not in lower_ans and re.sub(r"[\s,]+", "", t.lower()) not in compact_ans
             ]
 
             case_errors = []
@@ -218,7 +224,7 @@ def main():
         else f"INCOMPLETE ({q5_web_status})"
     )
 
-    completed_count = len(tests) - sum(1 for q, _ in rate_limited_queries if q.startswith("q"))
+    completed_count = len(active_tests) - sum(1 for q, _ in rate_limited_queries if q.startswith("q"))
     passed_count = completed_count - len(automated_smoke_failures)
 
     # 5. Structured, honest completion summary
