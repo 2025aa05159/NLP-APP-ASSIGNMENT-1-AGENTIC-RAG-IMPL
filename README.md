@@ -134,9 +134,12 @@ Evaluated in an isolated ChromaDB instance (`890` chunks, `0` duplicates on re-i
 ---
 
 Working Screen shots :
-<img width="959" height="505" alt="image" src="https://github.com/user-attachments/assets/e81608a2-60ba-4317-9d06-cf3ad43adf25" />
-<img width="959" height="499" alt="image" src="https://github.com/user-attachments/assets/f6ea7496-2e72-4cb4-b728-1c6d23dc03c5" />
-<img width="959" height="493" alt="image" src="https://github.com/user-attachments/assets/4993ea0c-fb10-435f-a1de-020cb9e36700" />
-<img width="959" height="506" alt="image" src="https://github.com/user-attachments/assets/fe9da538-6135-4ba3-b116-23fbb64822fa" />
-<img width="959" height="507" alt="image" src="https://github.com/user-attachments/assets/33c8e80e-6807-4ffb-bbce-3407c46f4253" />
-<img width="959" height="498" alt="image" src="https://github.com/user-attachments/assets/9ca709aa-066b-48e6-a54b-31882fc005c7" />
+<img width="704" height="484" alt="image" src="https://github.com/user-attachments/assets/7c86ab3a-4103-4ebf-b8f1-6f10a35fa82b" />
+
+<img width="959" height="478" alt="image" src="https://github.com/user-attachments/assets/57d43d0c-b845-46bd-890c-92a18c3b1983" />
+<img width="958" height="477" alt="image" src="https://github.com/user-attachments/assets/a74b18a5-6d8b-4dae-ad27-3da459b483e7" />
+<img width="959" height="482" alt="image" src="https://github.com/user-attachments/assets/82a47ae7-fa60-4680-9dd8-b3edba8c0844" />
+<img width="959" height="473" alt="image" src="https://github.com/user-attachments/assets/c24d5644-1333-421a-9b56-78ea85dd842b" />
+
+
+
